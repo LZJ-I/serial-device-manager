@@ -13,10 +13,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gio, GLib, Gtk, Pango
 
+from .privileges import PrivilegeClient, PrivilegeError
 from .rules import (
     PortIdentity,
     identify_port,
-    install_rules,
     load_mappings,
     make_mapping,
     render_rules,
@@ -126,10 +126,14 @@ class MainWindow(Gtk.ApplicationWindow):
         self.mappings = load_mappings()
         self.ports: list[SerialPort] = []
         self.selected: SerialPort | None = None
+        self.privilege_client = PrivilegeClient()
+        self.authenticated = False
 
         self._build_ui()
         self.refresh()
+        GLib.idle_add(self._authenticate_at_startup)
         GLib.timeout_add_seconds(3, self._poll_devices)
+        self.connect("close-request", self._on_close_request)
 
     def _build_ui(self) -> None:
         header = Gtk.HeaderBar()
@@ -152,6 +156,16 @@ class MainWindow(Gtk.ApplicationWindow):
         intro.set_xalign(0)
         intro.set_wrap(True)
         root.append(intro)
+
+        self.info_bar = Gtk.InfoBar()
+        self.info_bar.set_show_close_button(True)
+        self.info_label = Gtk.Label()
+        self.info_label.set_xalign(0)
+        self.info_label.set_wrap(True)
+        self.info_bar.add_child(self.info_label)
+        self.info_bar.connect("response", lambda *_args: self.info_bar.set_revealed(False))
+        self.info_bar.set_revealed(False)
+        root.append(self.info_bar)
 
         self.paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.paned.set_position(500)
@@ -215,12 +229,50 @@ class MainWindow(Gtk.ApplicationWindow):
         explanation.add_css_class("dim-label")
         editor.append(explanation)
 
-        self.status_label = Gtk.Label()
-        self.status_label.set_xalign(0)
-        self.status_label.add_css_class("dim-label")
-        root.append(self.status_label)
-
         self._clear_editor()
+
+    def _show_notice(
+        self,
+        message: str,
+        message_type: Gtk.MessageType = Gtk.MessageType.INFO,
+        alert: bool = False,
+    ) -> None:
+        self.info_bar.set_message_type(message_type)
+        self.info_label.set_text(message)
+        self.info_bar.set_revealed(True)
+        if alert:
+            dialog = Gtk.AlertDialog()
+            dialog.set_message(APP_TITLE)
+            dialog.set_detail(message)
+            dialog.show(self)
+
+    def _authenticate_at_startup(self) -> bool:
+        self._show_notice("正在请求系统管理员权限，请在系统对话框中完成认证。")
+        try:
+            self.privilege_client.start()
+        except PrivilegeError as exc:
+            self.authenticated = False
+            self._show_notice(f"权限认证失败，保存功能已禁用。\n{exc}", Gtk.MessageType.ERROR, alert=True)
+        else:
+            self.authenticated = True
+            self._show_notice("系统权限已认证，可以管理稳定设备路径。")
+        self._update_edit_controls()
+        return False
+
+    def _on_close_request(self, _window: Gtk.ApplicationWindow) -> bool:
+        self.privilege_client.close()
+        return False
+
+    def _update_edit_controls(self) -> None:
+        if self.selected is None:
+            self.name_entry.set_sensitive(False)
+            self.save_button.set_sensitive(False)
+            self.remove_button.set_sensitive(False)
+            return
+        can_edit = self.authenticated and bool(self.selected.identity.match)
+        self.name_entry.set_sensitive(can_edit)
+        self.save_button.set_sensitive(can_edit)
+        self.remove_button.set_sensitive(self.authenticated and self.selected.identity.key in self.mappings)
 
     def _poll_devices(self) -> bool:
         previous = {(port.identity.key, port.path) for port in self.ports if port.online}
@@ -263,9 +315,9 @@ class MainWindow(Gtk.ApplicationWindow):
             message = f"在线 USB 串口 {len(online_ports)} 个"
             if offline_ports:
                 message += f"，已保存但未连接 {len(offline_ports)} 个"
-            self.status_label.set_text(message)
+            self._show_notice(message)
         else:
-            self.status_label.set_text("没有发现 USB 串口设备。插入设备后点击刷新。")
+            self._show_notice("没有发现 USB 串口设备。插入设备后点击刷新。")
 
     def _populate_list(self) -> None:
         while True:
@@ -325,19 +377,15 @@ class MainWindow(Gtk.ApplicationWindow):
         self.selected = None
         self.selection_label.set_text("选择左侧设备")
         self.name_entry.set_text("")
-        self.name_entry.set_sensitive(False)
-        self.save_button.set_sensitive(False)
-        self.remove_button.set_sensitive(False)
+        self._update_edit_controls()
         for child in self._details_children():
             if child not in (self.name_label, self.name_entry):
                 self.details.remove(child)
 
     def _show_editor(self, port: SerialPort) -> None:
         self.selection_label.set_text(port.title)
-        self.name_entry.set_sensitive(bool(port.identity.match))
-        self.save_button.set_sensitive(bool(port.identity.match))
-        self.remove_button.set_sensitive(port.identity.key in self.mappings)
         self.name_entry.set_text(port.alias)
+        self._update_edit_controls()
 
         for child in self._details_children():
             if child not in (self.name_label, self.name_entry):
@@ -361,9 +409,9 @@ class MainWindow(Gtk.ApplicationWindow):
             self.details.attach(value, 1, row_index, 1, 1)
 
         if not port.identity.match:
-            self.status_label.set_text("这个设备没有序列号或物理路径，无法安全建立稳定设备路径。")
+            self._show_notice("这个设备没有序列号或物理路径，无法安全建立稳定设备路径。", Gtk.MessageType.WARNING, alert=True)
         elif not port.online:
-            self.status_label.set_text("设备当前未连接，修改名称后会更新规则。")
+            self._show_notice("设备当前未连接，修改名称后会更新规则。")
 
     def _details_children(self):
         child = self.details.get_first_child()
@@ -375,18 +423,21 @@ class MainWindow(Gtk.ApplicationWindow):
     def _save_name(self) -> None:
         if self.selected is None:
             return
+        if not self.authenticated:
+            self._show_notice("管理员权限未认证，请重新打开应用。", Gtk.MessageType.ERROR, alert=True)
+            return
         alias = self.name_entry.get_text().strip()
         error = validate_device_name(alias)
         if error:
-            self.status_label.set_text(error)
+            self._show_notice(error, Gtk.MessageType.WARNING, alert=True)
             return
         if not self.selected.identity.match:
-            self.status_label.set_text("这个设备没有可用的稳定识别信息。")
+            self._show_notice("这个设备没有可用的稳定识别信息。", Gtk.MessageType.WARNING, alert=True)
             return
 
         for key, mapping in self.mappings.items():
             if key != self.selected.identity.key and mapping.get("alias") == alias:
-                self.status_label.set_text(f"设备名称 {alias} 已经被其他设备使用。")
+                self._show_notice(f"设备名称 {alias} 已经被其他设备使用。", Gtk.MessageType.WARNING, alert=True)
                 return
 
         old_mappings = dict(self.mappings)
@@ -398,37 +449,40 @@ class MainWindow(Gtk.ApplicationWindow):
         )
         try:
             save_mappings(self.mappings)
-            install_rules(render_rules(self.mappings))
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.privilege_client.install_rules(render_rules(self.mappings))
+        except (OSError, RuntimeError, PrivilegeError, subprocess.SubprocessError) as exc:
             self.mappings = old_mappings
             try:
                 save_mappings(self.mappings)
             except OSError:
                 pass
-            self.status_label.set_text(f"保存失败：{exc}")
+            self._show_notice(f"保存失败：{exc}", Gtk.MessageType.ERROR, alert=True)
             return
-        self.status_label.set_text(f"已保存设备名称，稳定路径为 /dev/{alias}。udev 规则已重新加载。")
         self.refresh()
+        self._show_notice(f"已保存设备名称，稳定路径为 /dev/{alias}。udev 规则已重新加载。")
 
     def _remove_name(self) -> None:
         if self.selected is None or self.selected.identity.key not in self.mappings:
+            return
+        if not self.authenticated:
+            self._show_notice("管理员权限未认证，请重新打开应用。", Gtk.MessageType.ERROR, alert=True)
             return
         alias = self.mappings[self.selected.identity.key].get("alias", "")
         old_mappings = dict(self.mappings)
         del self.mappings[self.selected.identity.key]
         try:
             save_mappings(self.mappings)
-            install_rules(render_rules(self.mappings))
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.privilege_client.install_rules(render_rules(self.mappings))
+        except (OSError, RuntimeError, PrivilegeError, subprocess.SubprocessError) as exc:
             self.mappings = old_mappings
             try:
                 save_mappings(self.mappings)
             except OSError:
                 pass
-            self.status_label.set_text(f"删除失败：{exc}")
+            self._show_notice(f"移除失败：{exc}", Gtk.MessageType.ERROR, alert=True)
             return
-        self.status_label.set_text(f"已移除 /dev/{alias} 的自定义设备名称。")
         self.refresh()
+        self._show_notice(f"已移除 /dev/{alias} 的自定义设备名称。")
 
 
 class SerialDeviceManager(Gtk.Application):

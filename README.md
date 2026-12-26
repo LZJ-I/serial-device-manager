@@ -15,7 +15,7 @@
 * 优先使用设备序列号建立稳定匹配
 * 设备没有序列号时使用物理 USB 插口路径
 * 管理 `/etc/udev/rules.d/99-serial-device-manager.rules`
-* 通过 PolicyKit 请求权限并重新加载 `udev`
+* 启动时通过 PolicyKit 完成一次管理员认证，后续保存操作复用同一个权限进程
 * 设备拔出后保留已保存的名称，方便后续修改或移除
 * 防止两个设备使用相同名称
 
@@ -47,12 +47,34 @@ python3 -m serial_device_manager
 2. 点击刷新并选择设备。
 3. 在右侧输入自定义设备名称，例如 `esp32-office`。
 4. 点击保存设备名称。
-5. 首次保存时允许系统权限请求。工具会写入规则并重新加载 `udev`。
+5. 应用启动时允许一次系统权限请求。之后保存和移除操作会直接复用这次认证。
 6. 在终端或支持自定义设备路径的软件中使用 `/dev/esp32-office`。
 
 ```bash
 esptool --port /dev/esp32-office flash_id
 ```
+
+## 为什么系统仍然显示 `ttyACM0`
+
+稳定路径是 `udev` 创建的符号链接，内核分配的设备节点名称仍然保留。例如：
+
+```bash
+ls -l /dev/esp32-office
+# /dev/esp32-office -> ttyACM0
+```
+
+`/dev/ttyACM0` 可能在重新插拔或连接其他设备后变化。使用稳定路径的工具应直接填写 `/dev/esp32-office`。
+
+VS Code 的 ESP-IDF 扩展可以在项目的 `.vscode/settings.json` 中指定路径：
+
+```json
+{
+  "idf.port": "/dev/esp32-office",
+  "idf.monitorPort": "/dev/esp32-office"
+}
+```
+
+扩展的串口选择列表仍可能显示 `/dev/ttyACM0`，这是设备节点列表的显示方式，不代表稳定路径没有生效。
 
 ## 设备没有序列号时
 

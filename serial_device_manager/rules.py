@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -185,48 +184,3 @@ def render_rules(mappings: dict[str, dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def install_rules(text: str, rule_file: Path = RULE_FILE) -> None:
-    """Write and reload rules, using PolicyKit when the app is not root."""
-
-    if os.geteuid() == 0:
-        rule_file.parent.mkdir(parents=True, exist_ok=True)
-        rule_file.write_text(text, encoding="utf-8")
-        subprocess.run(["udevadm", "control", "--reload-rules"], check=True)
-        subprocess.run(["udevadm", "trigger", "--subsystem-match=tty"], check=True)
-        return
-
-    # pkexec passes the content via stdin. No shell is involved and the path is
-    # fixed, so an alias cannot turn into a command-line argument.
-    try:
-        result = subprocess.run(
-            ["pkexec", "/usr/bin/tee", str(rule_file)],
-            input=text,
-            text=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            check=False,
-            timeout=120,
-        )
-    except FileNotFoundError as exc:
-        raise RuntimeError("系统中没有 pkexec，无法请求管理员权限。") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("等待权限确认超时。") from exc
-    if result.returncode != 0:
-        message = result.stderr.strip() or "权限请求被取消。"
-        raise RuntimeError(message)
-
-    for command in (
-        ["udevadm", "control", "--reload-rules"],
-        ["udevadm", "trigger", "--subsystem-match=tty"],
-    ):
-        result = subprocess.run(
-            ["pkexec", *command],
-            text=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            check=False,
-            timeout=120,
-        )
-        if result.returncode != 0:
-            message = result.stderr.strip() or f"命令执行失败：{' '.join(command)}"
-            raise RuntimeError(message)
