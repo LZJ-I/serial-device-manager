@@ -3,13 +3,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from serial_alias_manager.rules import (
+from serial_device_manager.rules import (
     identify_port,
     load_mappings,
     make_mapping,
     render_rules,
     save_mappings,
-    validate_alias,
+    validate_device_name,
 )
 
 
@@ -37,10 +37,10 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(identity.key, "")
         self.assertIsNone(identity.match)
 
-    def test_alias_validation(self) -> None:
-        self.assertIsNone(validate_alias("esp32-office"))
-        self.assertIsNotNone(validate_alias("../ttyUSB0"))
-        self.assertIsNotNone(validate_alias("1-board"))
+    def test_device_name_validation(self) -> None:
+        self.assertIsNone(validate_device_name("esp32-office"))
+        self.assertIsNotNone(validate_device_name("../ttyUSB0"))
+        self.assertIsNotNone(validate_device_name("1-board"))
 
     def test_render_rules(self) -> None:
         identity = identify_port(

@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-RULE_FILE = Path("/etc/udev/rules.d/99-serial-alias-manager.rules")
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "serial-alias-manager"
+RULE_FILE = Path("/etc/udev/rules.d/99-serial-device-manager.rules")
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+CONFIG_DIR = CONFIG_ROOT / "serial-device-manager"
 CONFIG_FILE = CONFIG_DIR / "mappings.json"
+LEGACY_CONFIG_FILE = CONFIG_ROOT / "serial-alias-manager" / "mappings.json"
 
 ALIAS_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 
@@ -43,7 +45,7 @@ def identify_port(properties: dict[str, str]) -> PortIdentity:
     """Build a stable identity from udev properties.
 
     A unique USB serial is preferred. If it is unavailable, ID_PATH binds the
-    alias to the physical USB socket. Matching only on VID/PID is deliberately
+    device name to the physical USB socket. Matching only on VID/PID is deliberately
     rejected because it would make identical devices point at one another.
     """
 
@@ -102,32 +104,41 @@ def identify_port(properties: dict[str, str]) -> PortIdentity:
     return PortIdentity(key=key, match=", ".join(match_parts), reason=reason)
 
 
-def validate_alias(alias: str) -> str | None:
-    """Return a validation error, or None when an alias is safe."""
+def validate_device_name(name: str) -> str | None:
+    """Return a validation error, or None when a device name is safe."""
 
-    if not alias:
-        return "请输入外号。"
-    if not ALIAS_RE.fullmatch(alias):
-        return "外号只能以字母开头，并使用字母、数字、点、下划线或短横线。"
-    if alias in {"null", "zero", "random", "console", "stdin", "stdout", "stderr"}:
+    if not name:
+        return "请输入自定义设备名称。"
+    if not ALIAS_RE.fullmatch(name):
+        return "设备名称只能以字母开头，并使用字母、数字、点、下划线或短横线。"
+    if name in {"null", "zero", "random", "console", "stdin", "stdout", "stderr"}:
         return "这个名称容易和系统设备冲突，请换一个名称。"
     return None
 
 
+# Kept as a compatibility name for callers that use the udev term.
+validate_alias = validate_device_name
+
+
 def load_mappings(path: Path = CONFIG_FILE) -> dict[str, dict[str, Any]]:
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    result: dict[str, dict[str, Any]] = {}
-    for key, value in raw.items():
-        if isinstance(key, str) and isinstance(value, dict):
-            result[key] = value
-    return result
+    candidates = [path]
+    if path == CONFIG_FILE and LEGACY_CONFIG_FILE != CONFIG_FILE:
+        candidates.append(LEGACY_CONFIG_FILE)
+    for candidate in candidates:
+        if not candidate.exists():
+            continue
+        try:
+            raw = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        result: dict[str, dict[str, Any]] = {}
+        for key, value in raw.items():
+            if isinstance(key, str) and isinstance(value, dict):
+                result[key] = value
+        return result
+    return {}
 
 
 def save_mappings(mappings: dict[str, dict[str, Any]], path: Path = CONFIG_FILE) -> None:
@@ -155,14 +166,14 @@ def render_rules(mappings: dict[str, dict[str, Any]]) -> str:
     """Render only rules owned by this application."""
 
     lines = [
-        "# Managed by Serial Alias Manager. Manual changes may be overwritten.",
-        "# https://github.com/LZJ-I/serial-alias-manager",
+        "# Managed by Serial Device Manager. Manual changes may be overwritten.",
+        "# https://github.com/LZJ-I/serial-device-manager",
         "",
     ]
     for key, mapping in sorted(mappings.items()):
         alias = str(mapping.get("alias", ""))
         match = str(mapping.get("match", ""))
-        if not alias or validate_alias(alias) is not None or not match or "\n" in match or "\r" in match:
+        if not alias or validate_device_name(alias) is not None or not match or "\n" in match or "\r" in match:
             continue
         label = str(mapping.get("label", "")).replace("\n", " ").strip()
         if label:

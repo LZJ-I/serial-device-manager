@@ -1,4 +1,4 @@
-"""GTK4 application for managing persistent Linux serial aliases."""
+"""GTK4 application for managing Linux USB serial devices."""
 
 from __future__ import annotations
 
@@ -21,12 +21,12 @@ from .rules import (
     make_mapping,
     render_rules,
     save_mappings,
-    validate_alias,
+    validate_device_name,
 )
 
 
-APP_ID = "io.github.lzj_i.SerialAliasManager"
-APP_TITLE = "串口外号管理器"
+APP_ID = "io.github.lzj_i.SerialDeviceManager"
+APP_TITLE = "串口设备管理器"
 
 
 @dataclass
@@ -49,7 +49,7 @@ class SerialPort:
     @property
     def model(self) -> str:
         return self.properties.get("ID_MODEL_FROM_DATABASE") or self.properties.get("ID_MODEL") or (
-            "已保存外号" if not self.online else "未知型号"
+            "已保存设备" if not self.online else "未知型号"
         )
 
     @property
@@ -147,7 +147,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.set_child(root)
 
         intro = Gtk.Label(
-            label="给 USB 串口设备设置固定外号。保存时会创建 udev 符号链接，例如 /dev/esp32-office。"
+            label="管理 USB 串口设备，并为设备设置稳定路径。自定义设备名称会生成 udev 符号链接，例如 /dev/esp32-office。"
         )
         intro.set_xalign(0)
         intro.set_wrap(True)
@@ -184,21 +184,21 @@ class MainWindow(Gtk.ApplicationWindow):
         self.details.set_hexpand(True)
         editor.append(self.details)
 
-        self.alias_label = Gtk.Label(label="外号")
-        self.alias_label.set_xalign(0)
-        self.alias_entry = Gtk.Entry()
-        self.alias_entry.set_placeholder_text("例如 esp32-office")
-        self.alias_entry.set_hexpand(True)
-        self.alias_entry.connect("activate", lambda _entry: self._save_alias())
-        self.details.attach(self.alias_label, 0, 0, 1, 1)
-        self.details.attach(self.alias_entry, 1, 0, 1, 1)
+        self.name_label = Gtk.Label(label="自定义设备名称")
+        self.name_label.set_xalign(0)
+        self.name_entry = Gtk.Entry()
+        self.name_entry.set_placeholder_text("例如 esp32-office")
+        self.name_entry.set_hexpand(True)
+        self.name_entry.connect("activate", lambda _entry: self._save_name())
+        self.details.attach(self.name_label, 0, 0, 1, 1)
+        self.details.attach(self.name_entry, 1, 0, 1, 1)
 
-        self.save_button = Gtk.Button(label="保存外号")
+        self.save_button = Gtk.Button(label="保存设备名称")
         self.save_button.add_css_class("suggested-action")
-        self.save_button.connect("clicked", lambda _button: self._save_alias())
-        self.remove_button = Gtk.Button(label="删除外号")
+        self.save_button.connect("clicked", lambda _button: self._save_name())
+        self.remove_button = Gtk.Button(label="移除设备名称")
         self.remove_button.add_css_class("destructive-action")
-        self.remove_button.connect("clicked", lambda _button: self._remove_alias())
+        self.remove_button.connect("clicked", lambda _button: self._remove_name())
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         actions.append(self.save_button)
         actions.append(self.remove_button)
@@ -207,7 +207,7 @@ class MainWindow(Gtk.ApplicationWindow):
         explanation = Gtk.Label(
             label=(
                 "识别方式会优先使用设备序列号。没有序列号时会绑定到当前物理 USB 插口。\n"
-                "规则文件：/etc/udev/rules.d/99-serial-alias-manager.rules"
+                "稳定路径规则文件：/etc/udev/rules.d/99-serial-device-manager.rules"
             )
         )
         explanation.set_xalign(0)
@@ -324,23 +324,23 @@ class MainWindow(Gtk.ApplicationWindow):
     def _clear_editor(self) -> None:
         self.selected = None
         self.selection_label.set_text("选择左侧设备")
-        self.alias_entry.set_text("")
-        self.alias_entry.set_sensitive(False)
+        self.name_entry.set_text("")
+        self.name_entry.set_sensitive(False)
         self.save_button.set_sensitive(False)
         self.remove_button.set_sensitive(False)
         for child in self._details_children():
-            if child not in (self.alias_label, self.alias_entry):
+            if child not in (self.name_label, self.name_entry):
                 self.details.remove(child)
 
     def _show_editor(self, port: SerialPort) -> None:
         self.selection_label.set_text(port.title)
-        self.alias_entry.set_sensitive(bool(port.identity.match))
+        self.name_entry.set_sensitive(bool(port.identity.match))
         self.save_button.set_sensitive(bool(port.identity.match))
         self.remove_button.set_sensitive(port.identity.key in self.mappings)
-        self.alias_entry.set_text(port.alias)
+        self.name_entry.set_text(port.alias)
 
         for child in self._details_children():
-            if child not in (self.alias_label, self.alias_entry):
+            if child not in (self.name_label, self.name_entry):
                 self.details.remove(child)
 
         rows = [
@@ -361,9 +361,9 @@ class MainWindow(Gtk.ApplicationWindow):
             self.details.attach(value, 1, row_index, 1, 1)
 
         if not port.identity.match:
-            self.status_label.set_text("这个设备没有序列号或物理路径，无法安全建立固定外号。")
+            self.status_label.set_text("这个设备没有序列号或物理路径，无法安全建立稳定设备路径。")
         elif not port.online:
-            self.status_label.set_text("设备当前未连接，修改外号后会更新规则。")
+            self.status_label.set_text("设备当前未连接，修改名称后会更新规则。")
 
     def _details_children(self):
         child = self.details.get_first_child()
@@ -372,11 +372,11 @@ class MainWindow(Gtk.ApplicationWindow):
             yield child
             child = next_child
 
-    def _save_alias(self) -> None:
+    def _save_name(self) -> None:
         if self.selected is None:
             return
-        alias = self.alias_entry.get_text().strip()
-        error = validate_alias(alias)
+        alias = self.name_entry.get_text().strip()
+        error = validate_device_name(alias)
         if error:
             self.status_label.set_text(error)
             return
@@ -386,7 +386,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
         for key, mapping in self.mappings.items():
             if key != self.selected.identity.key and mapping.get("alias") == alias:
-                self.status_label.set_text(f"外号 {alias} 已经被其他设备使用。")
+                self.status_label.set_text(f"设备名称 {alias} 已经被其他设备使用。")
                 return
 
         old_mappings = dict(self.mappings)
@@ -407,10 +407,10 @@ class MainWindow(Gtk.ApplicationWindow):
                 pass
             self.status_label.set_text(f"保存失败：{exc}")
             return
-        self.status_label.set_text(f"已保存 /dev/{alias}，udev 规则已重新加载。")
+        self.status_label.set_text(f"已保存设备名称，稳定路径为 /dev/{alias}。udev 规则已重新加载。")
         self.refresh()
 
-    def _remove_alias(self) -> None:
+    def _remove_name(self) -> None:
         if self.selected is None or self.selected.identity.key not in self.mappings:
             return
         alias = self.mappings[self.selected.identity.key].get("alias", "")
@@ -427,11 +427,11 @@ class MainWindow(Gtk.ApplicationWindow):
                 pass
             self.status_label.set_text(f"删除失败：{exc}")
             return
-        self.status_label.set_text(f"已删除 /dev/{alias} 的外号。")
+        self.status_label.set_text(f"已移除 /dev/{alias} 的自定义设备名称。")
         self.refresh()
 
 
-class SerialAliasManager(Gtk.Application):
+class SerialDeviceManager(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
 
@@ -443,5 +443,5 @@ class SerialAliasManager(Gtk.Application):
 
 
 def main() -> None:
-    app = SerialAliasManager()
+    app = SerialDeviceManager()
     app.run(None)
