@@ -26,7 +26,7 @@ from .rules import (
 
 
 APP_ID = "io.github.lzj_i.SerialAliasManager"
-APP_TITLE = "Serial Alias Manager"
+APP_TITLE = "串口外号管理器"
 
 
 @dataclass
