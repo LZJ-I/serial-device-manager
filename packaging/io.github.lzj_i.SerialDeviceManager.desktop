@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=串口设备管理器
+Name[en]=Serial Device Manager
+Comment=管理 Linux USB 串口设备和稳定设备路径
+Comment[en]=Manage Linux USB serial devices and stable device paths
+Exec=serial-device-manager
+Icon=io.github.lzj_i.SerialDeviceManager
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true

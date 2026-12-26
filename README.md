@@ -104,6 +104,18 @@ VS Code 的 ESP-IDF 扩展可以在项目的 `.vscode/settings.json` 中指定�
 python3 -m unittest discover -s tests -v
 ```
 
+## 构建 Debian 安装包
+
+```bash
+./scripts/build-deb.sh
+```
+
+生成的文件位于 `dist/serial-device-manager_0.1.0_all.deb`。安装后可以从应用菜单启动“串口设备管理器”，也可以运行：
+
+```bash
+serial-device-manager
+```
+
 ## 许可证
 
 MIT License
