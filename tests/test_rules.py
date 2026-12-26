@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from serial_device_manager.rules import (
     identify_port,
@@ -11,6 +12,7 @@ from serial_device_manager.rules import (
     save_mappings,
     validate_device_name,
 )
+import serial_device_manager.rules as rules_module
 
 
 class RulesTest(unittest.TestCase):
@@ -80,6 +82,19 @@ class RulesTest(unittest.TestCase):
             save_mappings(mappings, path)
             self.assertEqual(load_mappings(path), mappings)
             self.assertEqual(json.loads(path.read_text())[identity.key]["alias"], "board-one")
+
+    def test_legacy_config_is_read_when_new_config_is_missing(self) -> None:
+        identity = identify_port({"ID_PATH": "pci-0-usb-2"})
+        mappings = {identity.key: make_mapping(identity, "board-two", "/dev/ttyACM1", "Board")}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            new_path = root / "serial-device-manager" / "mappings.json"
+            old_path = root / "serial-alias-manager" / "mappings.json"
+            save_mappings(mappings, old_path)
+            with patch.object(rules_module, "CONFIG_FILE", new_path), patch.object(
+                rules_module, "LEGACY_CONFIG_FILE", old_path
+            ):
+                self.assertEqual(load_mappings(new_path), mappings)
 
 
 if __name__ == "__main__":
