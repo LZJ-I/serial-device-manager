@@ -35,22 +35,33 @@ class SerialPort:
     properties: dict[str, str]
     identity: PortIdentity
     alias: str = ""
+    online: bool = True
 
     @property
     def vendor(self) -> str:
-        return self.properties.get("ID_VENDOR_FROM_DATABASE") or self.properties.get("ID_VENDOR") or "未知厂商"
+        return (
+            self.properties.get("ID_VENDOR_FROM_DATABASE")
+            or self.properties.get("ID_VENDOR")
+            or self.properties.get("OFFLINE_LABEL")
+            or "未知厂商"
+        )
 
     @property
     def model(self) -> str:
-        return self.properties.get("ID_MODEL_FROM_DATABASE") or self.properties.get("ID_MODEL") or "未知型号"
+        return self.properties.get("ID_MODEL_FROM_DATABASE") or self.properties.get("ID_MODEL") or (
+            "已保存外号" if not self.online else "未知型号"
+        )
 
     @property
     def serial(self) -> str:
-        return self.properties.get("ID_SERIAL_SHORT") or self.properties.get("ID_SERIAL") or "无序列号"
+        return self.properties.get("ID_SERIAL_SHORT") or self.properties.get("ID_SERIAL") or (
+            "未连接" if not self.online else "无序列号"
+        )
 
     @property
     def title(self) -> str:
-        return self.alias and f"{self.alias}  ·  {self.path}" or self.path
+        title = self.alias and f"{self.alias}  ·  {self.path}" or self.path
+        return title if self.online else f"{title}  ·  未连接"
 
     @property
     def subtitle(self) -> str:
@@ -212,7 +223,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._clear_editor()
 
     def _poll_devices(self) -> bool:
-        previous = {(port.identity.key, port.path) for port in self.ports}
+        previous = {(port.identity.key, port.path) for port in self.ports if port.online}
         current = discover_ports()
         now = {(port.identity.key, port.path) for port in current}
         if previous != now:
@@ -220,13 +231,39 @@ class MainWindow(Gtk.ApplicationWindow):
         return True
 
     def refresh(self, ports: list[SerialPort] | None = None) -> None:
-        self.ports = ports if ports is not None else discover_ports()
+        online_ports = ports if ports is not None else discover_ports()
+        online_keys = {port.identity.key for port in online_ports}
+        offline_ports: list[SerialPort] = []
+        for key, mapping in self.mappings.items():
+            if key in online_keys:
+                continue
+            match = mapping.get("match")
+            if not match:
+                continue
+            identity = PortIdentity(
+                key=key,
+                match=str(match),
+                reason=str(mapping.get("reason", "已保存规则")),
+            )
+            offline_ports.append(
+                SerialPort(
+                    path=str(mapping.get("last_seen_path", "未连接")),
+                    properties={"OFFLINE_LABEL": str(mapping.get("label", "已保存设备"))},
+                    identity=identity,
+                    online=False,
+                )
+            )
+
+        self.ports = online_ports + offline_ports
         for port in self.ports:
             mapping = self.mappings.get(port.identity.key, {})
             port.alias = str(mapping.get("alias", ""))
         self._populate_list()
-        if self.ports:
-            self.status_label.set_text(f"发现 {len(self.ports)} 个 USB 串口")
+        if online_ports or offline_ports:
+            message = f"在线 USB 串口 {len(online_ports)} 个"
+            if offline_ports:
+                message += f"，已保存但未连接 {len(offline_ports)} 个"
+            self.status_label.set_text(message)
         else:
             self.status_label.set_text("没有发现 USB 串口设备。插入设备后点击刷新。")
 
@@ -325,6 +362,8 @@ class MainWindow(Gtk.ApplicationWindow):
 
         if not port.identity.match:
             self.status_label.set_text("这个设备没有序列号或物理路径，无法安全建立固定外号。")
+        elif not port.online:
+            self.status_label.set_text("设备当前未连接，修改外号后会更新规则。")
 
     def _details_children(self):
         child = self.details.get_first_child()

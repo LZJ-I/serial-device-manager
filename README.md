@@ -20,6 +20,7 @@
 * 生成 `/etc/udev/rules.d/99-serial-alias-manager.rules`
 * 通过 PolicyKit 请求权限后自动重新加载规则
 * 保存的外号可以在设备重新连接后继续使用
+* 设备拔出后仍会保留已保存的外号，方便改名或删除规则
 
 ## 运行环境
 
