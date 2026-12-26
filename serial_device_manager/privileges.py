@@ -33,16 +33,11 @@ class PrivilegeClient:
             return
 
         package_root = Path(__file__).resolve().parent.parent
-        environment = os.environ.copy()
-        current_python_path = environment.get("PYTHONPATH", "")
-        environment["PYTHONPATH"] = str(package_root) + (
-            os.pathsep + current_python_path if current_python_path else ""
-        )
+        helper_path = Path(__file__).with_name("privileged_helper.py").resolve()
         try:
             process = subprocess.Popen(
-                ["pkexec", sys.executable, "-m", "serial_device_manager.privileged_helper"],
+                ["pkexec", sys.executable, str(helper_path)],
                 cwd=str(package_root),
-                env=environment,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

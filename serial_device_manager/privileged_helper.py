@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import pathlib
 import subprocess
 import sys
 from typing import Any
 
-from .rules import RULE_FILE
+if __package__ in (None, ""):
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+    from serial_device_manager.rules import RULE_FILE
+else:
+    from .rules import RULE_FILE
 
 
 def write_rules_and_reload(text: str) -> None:
