@@ -398,6 +398,8 @@ class MainWindow(Gtk.ApplicationWindow):
             ("序列号", port.serial),
             ("识别方式", port.identity.reason),
         ]
+        if port.alias:
+            rows.insert(1, ("稳定路径", f"/dev/{port.alias}"))
         for row_index, (label_text, value_text) in enumerate(rows, start=1):
             key = Gtk.Label(label=label_text)
             key.set_xalign(0)
